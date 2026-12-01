@@ -487,7 +487,8 @@ fun WatchScreen(
                     // Hidden while you watch: ▲ shows it, ▼ (or leaving it for a dialog) hides it again.
                     // It floats over the picture instead of pushing it down, so the video is never resized while it opens.
                     // Slides a short way and fades: quick, because it's opened often (fades only with reduced motion).
-                    AnimatedVisibility(
+                    // Fully qualified: inside this Box the Column's own AnimatedVisibility would be picked otherwise.
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = barVisible,
                         modifier = Modifier.align(Alignment.TopStart),
                         enter = if (reduceMotion) fadeIn(tween(Motion.TOOLBAR_IN_MS)) else

@@ -215,9 +215,16 @@ fun Ring(
     }
 }
 
-/** The design's dotted step slider: a dot per step on a line, filled up to [filledTo] (0..1). */
+/**
+ * The design's dotted step slider: a dot per step on a line, the line colored up to [filledTo] (0..1).
+ * As in the design board, a colored dot is a hollow ring in that color, and a solid dot when [solid] says
+ * that step is decided (a parlay leg that hit or lost). An empty grey ring is a step not reached yet.
+ */
 @Composable
-fun StepDots(colors: List<Color?>, filledTo: Float, lineColor: Color, modifier: Modifier = Modifier, marker: Float? = null) {
+fun StepDots(
+    colors: List<Color?>, filledTo: Float, lineColor: Color, modifier: Modifier = Modifier, marker: Float? = null,
+    solid: (Int) -> Boolean = { false },
+) {
     Box(modifier.fillMaxWidth().height(18.dp)) {
         Canvas(Modifier.fillMaxSize()) {
             val y = this.size.height / 2
@@ -231,7 +238,11 @@ fun StepDots(colors: List<Color?>, filledTo: Float, lineColor: Color, modifier: 
                 val x = if (n == 1) x0 else x0 + (x1 - x0) * i / (n - 1)
                 val center = androidx.compose.ui.geometry.Offset(x, y)
                 drawCircle(Palette.Panel, r, center)
-                if (c != null) drawCircle(c, r, center) else drawCircle(Palette.Outline, r - 1.dp.toPx(), center, style = Stroke(2.dp.toPx()))
+                when {
+                    c == null -> drawCircle(Palette.Outline, r - 1.dp.toPx(), center, style = Stroke(2.dp.toPx()))
+                    solid(i) -> drawCircle(c, r, center)
+                    else -> drawCircle(c, r - 1.25.dp.toPx(), center, style = Stroke(2.5.dp.toPx()))
+                }
             }
             marker?.let { m ->
                 drawCircle(lineColor, 9.dp.toPx(), androidx.compose.ui.geometry.Offset(x0 + (x1 - x0) * m.coerceIn(0f, 1f), y))
@@ -346,7 +357,7 @@ fun StatusMark(status: LegStatus, color: Color, modifier: Modifier = Modifier, s
         val w = s * 0.14f
         fun p(x: Float, y: Float) = androidx.compose.ui.geometry.Offset(x * s, y * s)
         val stroke = Stroke(w, cap = StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round)
-        fun line(vararg pts: androidx.compose.ui.geometry.Offset) {
+        fun line(pts: List<androidx.compose.ui.geometry.Offset>) {
             val path = androidx.compose.ui.graphics.Path().apply {
                 moveTo(pts[0].x, pts[0].y)
                 pts.drop(1).forEach { lineTo(it.x, it.y) }
@@ -354,11 +365,11 @@ fun StatusMark(status: LegStatus, color: Color, modifier: Modifier = Modifier, s
             drawPath(path, color, style = stroke)
         }
         when (status) {
-            LegStatus.WON -> line(p(0.18f, 0.52f), p(0.42f, 0.75f), p(0.84f, 0.28f))
-            LegStatus.LOST -> { line(p(0.24f, 0.24f), p(0.76f, 0.76f)); line(p(0.76f, 0.24f), p(0.24f, 0.76f)) }
-            LegStatus.LIVE_WINNING -> { line(p(0.5f, 0.82f), p(0.5f, 0.2f)); line(p(0.24f, 0.44f), p(0.5f, 0.18f), p(0.76f, 0.44f)) }
-            LegStatus.LIVE_LOSING -> { line(p(0.5f, 0.18f), p(0.5f, 0.8f)); line(p(0.24f, 0.56f), p(0.5f, 0.82f), p(0.76f, 0.56f)) }
-            LegStatus.PUSH -> line(p(0.24f, 0.5f), p(0.76f, 0.5f))
+            LegStatus.WON -> line(listOf(p(0.18f, 0.52f), p(0.42f, 0.75f), p(0.84f, 0.28f)))
+            LegStatus.LOST -> { line(listOf(p(0.24f, 0.24f), p(0.76f, 0.76f))); line(listOf(p(0.76f, 0.24f), p(0.24f, 0.76f))) }
+            LegStatus.LIVE_WINNING -> { line(listOf(p(0.5f, 0.82f), p(0.5f, 0.2f))); line(listOf(p(0.24f, 0.44f), p(0.5f, 0.18f), p(0.76f, 0.44f))) }
+            LegStatus.LIVE_LOSING -> { line(listOf(p(0.5f, 0.18f), p(0.5f, 0.8f))); line(listOf(p(0.24f, 0.56f), p(0.5f, 0.82f), p(0.76f, 0.56f))) }
+            LegStatus.PUSH -> line(listOf(p(0.24f, 0.5f), p(0.76f, 0.5f)))
             LegStatus.PENDING -> drawCircle(color, s * 0.3f, center, style = Stroke(w))
         }
     }

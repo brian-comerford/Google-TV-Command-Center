@@ -6,6 +6,7 @@ import com.sportscc.core.ReleaseInfo
 import com.sportscc.core.Clock
 import com.sportscc.core.look
 import com.sportscc.core.tone
+import com.sportscc.core.Tone
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.drawBehind
@@ -600,6 +601,7 @@ private fun ParlayCardView(card: ParlayCard, modifier: Modifier, moving: Boolean
                 colors = st.legs.map { legColor(it.status) },
                 filledTo = if (st.legs.size > 1) (st.legs.count { it.status.decided }.coerceAtMost(st.legs.size - 1)).toFloat() / (st.legs.size - 1) else 1f,
                 lineColor = if (st.status == ParlayStatus.LOST) Palette.Live else Palette.Win,
+                solid = { i -> st.legs[i].status.decided },
             )
             Spacer(Modifier.height(8.dp))
         }
@@ -669,7 +671,12 @@ internal fun PropRow(p: PropProgress, state: GameState?, container: Color = Pale
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Ring(look.ring.toFloat(), color, size = 38.dp, moveMs = if (look.check) Motion.HIT_SWEEP_MS else Motion.VALUE_MS) {
+        // An under that's holding gets a green-tinted track, as in the design board ("Under 0.5 INT · Holding").
+        val holding = !over && look.tone == Tone.WIN && !look.check
+        Ring(
+            look.ring.toFloat(), color, size = 38.dp, moveMs = if (look.check) Motion.HIT_SWEEP_MS else Motion.VALUE_MS,
+            track = if (holding) Palette.Win.copy(alpha = 0.3f) else Palette.Track,
+        ) {
             if (look.check) Text("✓", fontSize = 15.sp, fontWeight = FontWeight.Black, color = Palette.Win)
             else Text(look.center, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (look.notStarted) Palette.Muted else Palette.Text, maxLines = 1)
         }
@@ -703,8 +710,8 @@ internal fun PaceText(projected: Double?, winning: Boolean?, modifier: Modifier 
 @Composable
 internal fun StatusPill(g: Game) {
     when (g.state) {
-        GameState.IN -> Pill(Clock.short(g.shortDetail).ifBlank { "LIVE" }, Palette.Live)
-        GameState.POST -> Pill(Clock.short(g.shortDetail).ifBlank { "Final" }, Palette.Muted, filled = false)
+        GameState.IN -> Pill(Clock.short(g.shortDetail).uppercase().ifBlank { "LIVE" }, Palette.Live)
+        GameState.POST -> Pill(Clock.short(g.shortDetail).uppercase().ifBlank { "FINAL" }, Palette.Muted, filled = false)
         GameState.PRE -> Pill(formatStart(g), Palette.Accent, filled = false)
     }
 }
