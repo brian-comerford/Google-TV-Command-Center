@@ -3,6 +3,13 @@
 package com.sportscc.tv.ui
 
 import com.sportscc.core.ReleaseInfo
+import com.sportscc.core.Clock
+import com.sportscc.core.look
+import com.sportscc.core.tone
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.drawBehind
+import kotlinx.coroutines.delay
 import com.sportscc.tv.UpdateState
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -449,24 +456,24 @@ private fun PlayerCardView(card: PlayerCard, modifier: Modifier, moving: Boolean
                 PaceChart(charted, card.history.getValue(charted.prop.statId), w.league)
             }
             Spacer(Modifier.height(10.dp))
-            card.props.forEach { PropRow(it, g?.state) }
+            card.props.forEach { PropRow(it, g?.state, start = g?.let { formatStart(it) }) }
         }
     }
 }
 
 /**
  * How a prop's stat has grown through the game (share of the game played across), the line dashed in
- * yellow, and where the pace says it ends up, dotted. Green while it's on track to win, yellow if not.
+ * yellow, and where the pace says it ends up, dotted. Green while it's on track to win, light grey if not.
  */
 @Composable
 private fun PaceChart(p: PropProgress, points: List<Pair<Double, Double>>, league: League) {
     val over = p.prop.side == Prop.Side.OVER
     val good = p.paceWinning ?: p.winning
-    val color = if (good) Palette.Win else Palette.Warn
+    val color = if (good) Palette.Win else Palette.Chase
     val top = listOf(p.prop.line * 1.25, p.current, p.projected ?: 0.0).maxOrNull()!!.coerceAtLeast(1.0)
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.Track).padding(horizontal = 12.dp, vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.Bottom) {
-            Text(StatFormat.number(p.current), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Palette.Text)
+            NumberText(StatFormat.number(p.current), fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.width(8.dp))
             Text(
                 p.def.short + (p.projected?.let { " · on pace for ${Pace.format(it)}" } ?: ""),
@@ -524,7 +531,7 @@ private fun BetCardView(card: BetCard, modifier: Modifier, moving: Boolean, onCl
     val color = when (st.status) {
         LegStatus.WON, LegStatus.LIVE_WINNING -> Palette.Win
         LegStatus.LOST -> Palette.Live
-        LegStatus.LIVE_LOSING -> Palette.Warn
+        LegStatus.LIVE_LOSING -> Palette.Chase
         LegStatus.PUSH, LegStatus.PENDING -> Palette.Muted
     }
     TileCard(onClick, modifier.fillMaxWidth(), highlight = cardHighlight(g, moving)) {
@@ -587,38 +594,28 @@ private fun ParlayCardView(card: ParlayCard, modifier: Modifier, moving: Boolean
         )
         Spacer(Modifier.height(6.dp))
         // The design's step slider: one dot per leg, green once hit, the line filled up to the legs decided.
-        StepDots(
-            colors = st.legs.map { legColor(it.status) },
-            filledTo = if (st.legs.size > 1) (st.legs.count { it.status.decided }.coerceAtMost(st.legs.size - 1)).toFloat() / (st.legs.size - 1) else 1f,
-            lineColor = if (st.status == ParlayStatus.LOST) Palette.Live else Palette.Win,
-        )
-        Spacer(Modifier.height(8.dp))
+        // Past 8 legs the dots turn into slivers, so the summary line above says it alone ("6 of 10 hit").
+        if (st.legs.size <= Clock.MAX_LEG_DOTS) {
+            StepDots(
+                colors = st.legs.map { legColor(it.status) },
+                filledTo = if (st.legs.size > 1) (st.legs.count { it.status.decided }.coerceAtMost(st.legs.size - 1)).toFloat() / (st.legs.size - 1) else 1f,
+                lineColor = if (st.status == ParlayStatus.LOST) Palette.Live else Palette.Win,
+            )
+            Spacer(Modifier.height(8.dp))
+        }
         st.legs.forEach { LegRow(it) }
     }
 }
 
-/** A leg's dot: green hit, yellow live, orange losing or lost, empty before it starts. */
-internal fun legColor(s: LegStatus): Color? = when (s) {
-    LegStatus.WON -> Palette.Win
-    LegStatus.LOST, LegStatus.LIVE_LOSING -> Palette.Live
-    LegStatus.LIVE_WINNING -> Palette.Warn
-    LegStatus.PUSH -> Palette.Muted
-    LegStatus.PENDING -> null
-}
+/** A leg's dot: green hit, light grey live, orange losing or lost, empty before it starts. */
+internal fun legColor(s: LegStatus): Color? = if (s == LegStatus.PENDING) null else toneColor(s.tone())
 
 @Composable
 internal fun LegRow(l: LegState) {
-    val (mark, color) = when (l.status) {
-        LegStatus.WON -> "✓" to Palette.Win
-        LegStatus.LOST -> "✗" to Palette.Live
-        LegStatus.LIVE_WINNING -> "●" to Palette.Warn
-        LegStatus.LIVE_LOSING -> "●" to Palette.Live
-        LegStatus.PUSH -> "–" to Palette.Muted
-        LegStatus.PENDING -> "○" to Palette.Muted
-    }
+    val color = toneColor(l.status.tone())
     Column(Modifier.padding(bottom = 5.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(mark, fontSize = 14.sp, fontWeight = FontWeight.Black, color = color, modifier = Modifier.width(18.dp))
+            Box(Modifier.width(18.dp)) { StatusMark(l.status, color, size = 14.dp) }
             Text(
                 l.label, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                 color = if (l.status == LegStatus.LOST) Palette.Muted else Palette.Text,
@@ -642,37 +639,39 @@ private fun StatChipView(value: String, label: String, accent: Color? = null) {
             .padding(horizontal = 7.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(value, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Palette.Text)
+        NumberText(value, fontSize = 14.sp, fontWeight = FontWeight.Bold)
         Text(" $label", fontSize = 10.sp, color = Palette.Muted)
     }
 }
 
 @Composable
-internal fun PropRow(p: PropProgress, state: GameState?, container: Color = Palette.PanelHi) {
+internal fun PropRow(p: PropProgress, state: GameState?, container: Color = Palette.PanelHi, start: String? = null) {
     val over = p.prop.side == Prop.Side.OVER
-    val done = state == GameState.POST
-    val color = when {
-        p.winning && (over || done) -> Palette.Win // over hit, or an under that held to the end
-        p.winning -> Palette.Win // an under still holding
-        !over -> Palette.Live // under and already past the line: busted
-        done -> Palette.Live
-        else -> Palette.Warn // chasing
+    val look = p.look(state)
+    val color = toneColor(look.tone)
+    val reduced = LocalReduceMotion.current
+    // A prop hitting while you watch is the one moment that gets a longer beat: the ring sweeps closed and
+    // the row glows green once. Not on first show, so opening the app doesn't light up every old hit.
+    val glow = remember(p.prop) { Animatable(0f) }
+    var wasHit by remember(p.prop) { mutableStateOf(look.check) }
+    LaunchedEffect(look.check) {
+        if (look.check && !wasHit) {
+            glow.snapTo(0.32f)
+            if (!reduced) delay(Motion.HIT_SWEEP_MS - 100L)
+            glow.animateTo(0f, tween(if (reduced) Motion.HIT_GLOW_MS / 2 else Motion.HIT_GLOW_MS, easing = Motion.EaseOut))
+        }
+        wasHit = look.check
     }
-    val status = when {
-        done -> if (p.winning) "WON at ${StatFormat.number(p.current)}" else if (p.current == p.prop.line) "PUSH" else "LOST at ${StatFormat.number(p.current)}"
-        over && p.winning -> "HIT at ${StatFormat.number(p.current)}"
-        !over && !p.winning -> "BUSTED at ${StatFormat.number(p.current)}"
-        else -> null
-    }
-    val hit = over && p.winning || done && p.winning
     // The design's prop row: a ring that fills toward the line, the line itself, and how it's going.
     Row(
-        Modifier.padding(bottom = 6.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(container).padding(horizontal = 10.dp, vertical = 6.dp),
+        Modifier.padding(bottom = 6.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(container)
+            .drawBehind { if (glow.value > 0f) drawRect(Palette.Win.copy(alpha = glow.value)) }
+            .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Ring(if (hit) 1f else p.fraction.toFloat(), color, size = 38.dp) {
-            if (hit) Text("✓", fontSize = 15.sp, fontWeight = FontWeight.Black, color = Palette.Win)
-            else Text(StatFormat.number(p.current), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Palette.Text, maxLines = 1)
+        Ring(look.ring.toFloat(), color, size = 38.dp, moveMs = if (look.check) Motion.HIT_SWEEP_MS else Motion.VALUE_MS) {
+            if (look.check) Text("✓", fontSize = 15.sp, fontWeight = FontWeight.Black, color = Palette.Win)
+            else Text(look.center, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (look.notStarted) Palette.Muted else Palette.Text, maxLines = 1)
         }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
@@ -681,9 +680,10 @@ internal fun PropRow(p: PropProgress, state: GameState?, container: Color = Pale
                 fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             when {
-                status != null -> Text(status, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = color)
+                look.notStarted -> Text(start?.let { "Starts $it" } ?: "Not started", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Palette.Muted)
+                look.status != null -> Text(look.status!!, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = color)
                 p.projected != null -> PaceText(p.projected, p.paceWinning, Modifier)
-                else -> Text(if (over) "Chasing · ${StatFormat.number(p.current)}" else "Holding · ${StatFormat.number(p.current)} so far", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = color)
+                else -> Text(look.fallback, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = color)
             }
         }
     }
@@ -703,8 +703,8 @@ internal fun PaceText(projected: Double?, winning: Boolean?, modifier: Modifier 
 @Composable
 internal fun StatusPill(g: Game) {
     when (g.state) {
-        GameState.IN -> Pill(g.shortDetail.ifBlank { "LIVE" }, Palette.Live)
-        GameState.POST -> Pill(g.shortDetail.ifBlank { "Final" }, Palette.Muted, filled = false)
+        GameState.IN -> Pill(Clock.short(g.shortDetail).ifBlank { "LIVE" }, Palette.Live)
+        GameState.POST -> Pill(Clock.short(g.shortDetail).ifBlank { "Final" }, Palette.Muted, filled = false)
         GameState.PRE -> Pill(formatStart(g), Palette.Accent, filled = false)
     }
 }
@@ -818,11 +818,15 @@ fun AlertBanner(alert: Alert?, modifier: Modifier = Modifier, width: Dp = 620.dp
     // Keep the last alert around so the exit animation still has content to draw.
     var last by remember { mutableStateOf<Alert?>(null) }
     if (alert != null) last = alert
+    val reduceMotion = LocalReduceMotion.current
     AnimatedVisibility(
         visible = alert != null,
         modifier = modifier,
-        enter = slideInVertically { -it } + fadeIn(),
-        exit = slideOutVertically { -it } + fadeOut(),
+        // Comes in from the top and leaves the same way, a little faster than it came (fades only with reduced motion).
+        enter = if (reduceMotion) fadeIn(tween(Motion.BANNER_IN_MS)) else
+            slideInVertically(tween(Motion.BANNER_IN_MS, easing = Motion.EaseOut)) { -it * 4 / 10 } + fadeIn(tween(Motion.BANNER_IN_MS, easing = Motion.EaseOut)),
+        exit = if (reduceMotion) fadeOut(tween(Motion.BANNER_OUT_MS)) else
+            slideOutVertically(tween(Motion.BANNER_OUT_MS, easing = Motion.EaseOut)) { -it * 4 / 10 } + fadeOut(tween(Motion.BANNER_OUT_MS, easing = Motion.EaseOut)),
     ) {
         val a = last ?: return@AnimatedVisibility
         val accent = if (a.big) Palette.Live else Palette.Accent

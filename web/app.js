@@ -176,8 +176,16 @@
     return `<button class="x mv" data-move="${i}:-1" aria-label="Move up"${i === 0 ? ' disabled' : ''}>↑</button>` +
       `<button class="x mv" data-move="${i}:1" aria-label="Move down"${i === items.length - 1 ? ' disabled' : ''}>↓</button>`;
   }
+  let firstRender = true;
   function render() {
-    $('list').innerHTML = items.map((it, i) => {
+    const list = $('list');
+    // The entrance plays once, when the page opens; edits re-render without replaying it.
+    if (firstRender) {
+      firstRender = false;
+      list.classList.add('enter');
+      setTimeout(() => list.classList.remove('enter'), 600);
+    }
+    list.innerHTML = items.map((it, i) => {
       if (it.type === 'bet') {
         const kind = { moneyline: 'Moneyline', spread: 'Spread', total: 'Game total', prop: 'Player prop' }[it.leg.type];
         const res = { WON: ' · hit', LOST: ' · lost', PUSH: ' · push' }[it.leg.result] || '';
@@ -187,11 +195,17 @@
       }
       if (it.type === 'parlay') {
         const meta = it.legs.length + ' legs';
-        const marks = { WON: '✓', LOST: '✗', PUSH: '–' };
+        // Drawn icons in one stroke weight, the same shapes as the TV (check, cross, dash, empty circle).
+        const marks = {
+          WON: '<path d="M4 12.5l5 5 11-11"/>',
+          LOST: '<path d="M6 6l12 12M18 6L6 18"/>',
+          PUSH: '<path d="M6 12h12"/>',
+        };
+        const words = { WON: 'Hit', LOST: 'Lost', PUSH: 'Push' };
         return `<div class="item"><div class="item-head">
           <div class="who"><div class="name">${esc(it.name || it.legs.length + '-leg parlay')}</div><div class="sub"><span class="badge">PARLAY</span> ${esc(meta)}</div></div>
           ${moveBtns(i)}<button class="x" data-remove="${i}" aria-label="Remove parlay">×</button></div>
-          <div class="legs">${it.legs.map(l => `<div class="l"><span class="mark ${l.result || ''}">${marks[l.result] || '○'}</span><span>${esc(legLabel(l))}</span></div>`).join('')}</div>
+          <div class="legs">${it.legs.map(l => `<div class="l"><span class="mark ${l.result || ''}" role="img" aria-label="${words[l.result] || 'Not started'}"><svg viewBox="0 0 24 24">${marks[l.result] || '<circle cx="12" cy="12" r="7"/>'}</svg></span><span>${esc(legLabel(l))}</span></div>`).join('')}</div>
           <div class="props"><button class="addprop" data-editparlay="${i}" type="button">Edit parlay</button></div></div>`;
       }
       const league = leagueById(it.league);

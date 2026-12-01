@@ -3,6 +3,21 @@
 package com.sportscc.tv.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
+import com.sportscc.core.LegStatus
+import com.sportscc.core.Tone
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.fillMaxSize
@@ -46,7 +61,7 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import androidx.tv.material3.darkColorScheme
 
-/** Design 1 (docs/designs/design-1): charcoal cards, yellow accent, orange for losing, green for passing bets. */
+/** Design 1 (docs/designs/design-1): charcoal cards, yellow accent, orange for losing, green for passing bets, light grey for still chasing. */
 object Palette {
     val Bg = Color(0xFF26272B)
     val Panel = Color(0xFF34353B)
@@ -61,8 +76,10 @@ object Palette {
     val Live = Color(0xFFF07B3F)
     /** Passing bets: hits, covering, on pace to win. */
     val Win = Color(0xFF4FC48A)
-    /** Still chasing a line (and live but not decided). */
+    /** Warnings: errors, "moving", heating up. (Bets still chasing a line use [Chase].) */
     val Warn = Color(0xFFF6C446)
+    /** Still chasing a line, or live but not decided. Light grey, so yellow only means focus and the main buttons. */
+    val Chase = Color(0xFFDADBE0)
     /** Focus, selection and the main buttons. */
     val Accent = Color(0xFFF6C446)
     /** Text and icons on a yellow, orange or green fill. */
@@ -89,8 +106,11 @@ fun SccTheme(content: @Composable () -> Unit) {
             onBackground = Palette.Text,
         ),
     ) {
+        val context = LocalContext.current
+        val reduced = remember(context) { Motion.reduced(context) }
         // Text drawn outside a Surface (e.g. the Watch screen's side cards) otherwise defaults to black.
         CompositionLocalProvider(
+            LocalReduceMotion provides reduced,
             LocalContentColor provides Palette.Text,
             LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = Poppins),
             content = content,
@@ -129,7 +149,7 @@ fun FocusButton(
             border = if (filled) Border.None else Border(BorderStroke(2.dp, if (selected) accent else Palette.Outline)),
             focusedBorder = Border.None,
         ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f),
     ) {
         Text(
             text,
@@ -159,7 +179,7 @@ fun IconCircleButton(icon: ImageVector, label: String, onClick: () -> Unit, modi
             focusedContentColor = Palette.OnAccent,
         ),
         border = ClickableSurfaceDefaults.border(border = Border(BorderStroke(2.dp, Palette.Outline)), focusedBorder = Border.None),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f),
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Image(icon, contentDescription = null, colorFilter = ColorFilter.tint(LocalContentColor.current), modifier = Modifier.size(size * 0.45f))
@@ -172,7 +192,16 @@ fun IconCircleButton(icon: ImageVector, label: String, onClick: () -> Unit, modi
  * (a number or a check). Used for props, fantasy points and game progress.
  */
 @Composable
-fun Ring(fraction: Float, color: Color, modifier: Modifier = Modifier, size: Dp = 40.dp, stroke: Dp = 5.dp, track: Color = Palette.Track, content: @Composable () -> Unit = {}) {
+fun Ring(
+    fraction: Float, color: Color, modifier: Modifier = Modifier, size: Dp = 40.dp, stroke: Dp = 5.dp, track: Color = Palette.Track,
+    /** How long the ring takes to move to a new value (a prop hitting sweeps a little slower). */
+    moveMs: Int = Motion.VALUE_MS,
+    content: @Composable () -> Unit = {},
+) {
+    val reduced = LocalReduceMotion.current
+    // A short move to each new value, so updates don't jump. The number inside swaps instantly.
+    val shown by animateFloatAsState(fraction.coerceIn(0f, 1f), Motion.value(reduced, moveMs), label = "ring")
+    val tint by animateColorAsState(color, tween(200), label = "ringColor")
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val w = stroke.toPx()
@@ -180,8 +209,7 @@ fun Ring(fraction: Float, color: Color, modifier: Modifier = Modifier, size: Dp 
             val arc = androidx.compose.ui.geometry.Size(this.size.width - w, this.size.height - w)
             val tl = androidx.compose.ui.geometry.Offset(inset, inset)
             drawArc(track, 0f, 360f, false, tl, arc, style = Stroke(w))
-            val f = fraction.coerceIn(0f, 1f)
-            if (f > 0f) drawArc(color, -90f, 360f * f, false, tl, arc, style = Stroke(w, cap = StrokeCap.Round))
+            if (shown > 0f) drawArc(tint, -90f, 360f * shown, false, tl, arc, style = Stroke(w, cap = StrokeCap.Round))
         }
         content()
     }
@@ -243,26 +271,22 @@ fun Pill(text: String, color: Color, filled: Boolean = true) {
             .background(if (filled) color else color.copy(alpha = 0.18f))
             .padding(horizontal = 9.dp, vertical = 3.dp),
     ) {
-        Text(text, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (filled) Palette.OnAccent else color, maxLines = 1)
+        Text(text, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (filled) Palette.OnAccent else color, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
 fun ProgressBar(fraction: Float, color: Color, modifier: Modifier = Modifier) {
+    // Moves to each new value briefly. Drawn rather than resized, so the move doesn't redo the layout every frame.
+    val shown by animateFloatAsState(fraction.coerceIn(0f, 1f), Motion.value(LocalReduceMotion.current), label = "bar")
     Box(
         modifier
             .fillMaxWidth()
             .height(6.dp)
             .clip(RoundedCornerShape(3.dp))
-            .background(Palette.Track),
-    ) {
-        Box(
-            Modifier
-                .fillMaxWidth(fraction.coerceIn(0f, 1f))
-                .fillMaxHeight()
-                .background(color),
-        )
-    }
+            .background(Palette.Track)
+            .drawBehind { if (shown > 0f) drawRect(color, size = size.copy(width = size.width * shown)) },
+    )
 }
 
 @Composable
@@ -271,4 +295,80 @@ fun ScreenTitle(title: String, subtitle: String? = null) {
         Text(title, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Palette.Accent)
         subtitle?.let { Text(it, fontSize = 14.sp, color = Palette.Muted) }
     }
+}
+
+/** The palette color for a [Tone]: green passing, orange losing, light grey chasing, grey neutral. */
+fun toneColor(t: Tone): Color = when (t) {
+    Tone.WIN -> Palette.Win
+    Tone.LOSE -> Palette.Live
+    Tone.CHASE -> Palette.Chase
+    Tone.NEUTRAL -> Palette.Muted
+}
+
+/**
+ * A number that changes live, in a slot as wide as its widest digits. Poppins has no fixed-width digits
+ * (a "1" is about half as wide as a "4"), so without this the text next to a ticking number jumps sideways.
+ * The slot only grows when the number gains a digit.
+ */
+@Composable
+fun NumberText(
+    text: String,
+    fontSize: TextUnit,
+    fontWeight: FontWeight,
+    modifier: Modifier = Modifier,
+    color: Color = Palette.Text,
+    textAlign: TextAlign = TextAlign.End,
+) {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val style = LocalTextStyle.current.copy(fontSize = fontSize, fontWeight = fontWeight)
+    val slot = remember(text.length, text.filter { !it.isDigit() }, fontSize, fontWeight) {
+        // Measure the widest digits Poppins has ("4" and "0") in the same pattern.
+        listOf('4', '0').maxOf { d ->
+            measurer.measure(text.map { if (it.isDigit()) d else it }.joinToString(""), style).size.width
+        }
+    }
+    Text(
+        text, modifier.widthIn(min = with(density) { slot.toDp() }), fontSize = fontSize, fontWeight = fontWeight,
+        color = color, textAlign = textAlign, maxLines = 1,
+    )
+}
+
+/**
+ * A leg's status as a drawn icon in one stroke weight: check (hit), cross (lost), up arrow (live and
+ * winning), down arrow (live and losing), dash (push), empty circle (not started). Status never relies on
+ * color alone.
+ */
+@Composable
+fun StatusMark(status: LegStatus, color: Color, modifier: Modifier = Modifier, size: Dp = 16.dp) {
+    Canvas(modifier.size(size).semantics { contentDescription = statusWord(status) }) {
+        val s = this.size.minDimension
+        val w = s * 0.14f
+        fun p(x: Float, y: Float) = androidx.compose.ui.geometry.Offset(x * s, y * s)
+        val stroke = Stroke(w, cap = StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round)
+        fun line(vararg pts: androidx.compose.ui.geometry.Offset) {
+            val path = androidx.compose.ui.graphics.Path().apply {
+                moveTo(pts[0].x, pts[0].y)
+                pts.drop(1).forEach { lineTo(it.x, it.y) }
+            }
+            drawPath(path, color, style = stroke)
+        }
+        when (status) {
+            LegStatus.WON -> line(p(0.18f, 0.52f), p(0.42f, 0.75f), p(0.84f, 0.28f))
+            LegStatus.LOST -> { line(p(0.24f, 0.24f), p(0.76f, 0.76f)); line(p(0.76f, 0.24f), p(0.24f, 0.76f)) }
+            LegStatus.LIVE_WINNING -> { line(p(0.5f, 0.82f), p(0.5f, 0.2f)); line(p(0.24f, 0.44f), p(0.5f, 0.18f), p(0.76f, 0.44f)) }
+            LegStatus.LIVE_LOSING -> { line(p(0.5f, 0.18f), p(0.5f, 0.8f)); line(p(0.24f, 0.56f), p(0.5f, 0.82f), p(0.76f, 0.56f)) }
+            LegStatus.PUSH -> line(p(0.24f, 0.5f), p(0.76f, 0.5f))
+            LegStatus.PENDING -> drawCircle(color, s * 0.3f, center, style = Stroke(w))
+        }
+    }
+}
+
+private fun statusWord(s: LegStatus) = when (s) {
+    LegStatus.WON -> "Hit"
+    LegStatus.LOST -> "Lost"
+    LegStatus.LIVE_WINNING -> "Winning"
+    LegStatus.LIVE_LOSING -> "Losing"
+    LegStatus.PUSH -> "Push"
+    LegStatus.PENDING -> "Not started"
 }

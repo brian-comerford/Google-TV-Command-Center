@@ -8,8 +8,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.expandVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -435,78 +436,11 @@ fun WatchScreen(
     val showBottom = layout == BrowserLayout.FRAMED || layout == BrowserLayout.BOTTOM
     val ch = cur.channel
 
+    val reduceMotion = LocalReduceMotion.current
     // Older TVs crop the picture edges (overscan), so keep everything inside a safe margin.
     Box(Modifier.fillMaxSize().background(Palette.Bg).padding(horizontal = 30.dp, vertical = 16.dp)) {
         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f).fillMaxHeight()) {
-                // ---- toolbar ----
-                // Hidden while you watch: ▲ shows it, ▼ (or leaving it for a dialog) hides it again.
-                AnimatedVisibility(visible = barVisible, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                Column(
-                    Modifier.onFocusChanged { f ->
-                        if (f.hasFocus) barHasFocus = true
-                        else if (barHasFocus) { barHasFocus = false; barVisible = false }
-                    },
-                ) {
-                // Scrolls sideways if it runs out of room, so no button ever gets squeezed.
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(bottom = 4.dp)
-                        .onPreviewKeyEvent { e ->
-                            if (e.key == Key.DirectionDown && e.type == KeyEventType.KeyDown) {
-                                barVisible = false
-                                focusContent(); true
-                            } else false
-                        },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    if (anyStream) {
-                        FocusButton("Browser", { stopStream() }, Modifier.focusRequester(toolbarFocus), compact = true)
-                        FocusButton("Channels", { dialog = "channels" }, compact = true)
-                        FocusButton("Games", { dialog = "games" }, compact = true)
-                        FocusButton(if (split) "Single" else "Split", { if (split) closeSplit() else openSplit() }, selected = split, compact = true)
-                        if (cur.queue.size > 1) {
-                            FocusButton("◀ Ch", { step(-1) }, compact = true)
-                            FocusButton("Ch ▶", { step(1) }, compact = true)
-                        }
-                        FocusButton(if (cur.status.state == StreamStatus.State.PAUSED) "Play" else "Pause", { cur.view.togglePause() }, compact = true)
-                        FocusButton("Retry", { cur.view.retry() }, compact = true)
-                        FocusButton("Search", { dialog = "open" }, compact = true)
-                        FocusButton("Saved", { dialog = "saved" }, compact = true)
-                        if (ch != null) FocusButton("Save", { onSave(SavedSite(ch.name, M3u.PLAY_PREFIX + M3u.link(ch))) }, compact = true)
-                    } else {
-                        FocusButton("Back", { if (!browser.goBack()) onExit() }, Modifier.focusRequester(toolbarFocus), compact = true)
-                        FocusButton("Search", { dialog = "open" }, compact = true)
-                        FocusButton("Channels", { dialog = "channels" }, compact = true)
-                        FocusButton("Games", { dialog = "games" }, compact = true)
-                        FocusButton("Saved", { dialog = "saved" }, compact = true)
-                        FocusButton("Save", { onSave(SavedSite(title?.takeIf { it.isNotBlank() } ?: url, url)) }, compact = true)
-                        FocusButton("Reload", { browser.reload() }, compact = true)
-                        FocusButton(if (pointer) "Pointer" else "Scroll", { pointer = !pointer }, selected = true, compact = true)
-                        FocusButton(if (desktop) "Desktop" else "Mobile", { onDesktop(!desktop) }, compact = true)
-                    }
-                    FocusButton("Auto-switch: ${autoSwitch.label}", { onAutoSwitch(autoSwitch.next()) }, selected = autoSwitch != AutoSwitch.OFF, compact = true)
-                    FocusButton("Layout", { onLayout(layout.next()) }, compact = true)
-                    FocusButton("Exit", onExit, accent = Palette.Live, compact = true)
-                }
-                val hint = if (split) "◀ ▶ switch side (sound follows) · ▼ channels" else "OK pause · ◀ ▶ skip 10 s · ▼ channels"
-                val line = busy ?: if (ch != null) {
-                    "▶ ${ch.name}" + (ch.group?.let { "  ·  $it" } ?: "") + "  ·  $hint"
-                } else if (anyStream) {
-                    "Empty side: press ▼ for channels, or Games"
-                } else {
-                    listOfNotNull(title?.takeIf { it.isNotBlank() }, url.takeIf { it.startsWith("http") }).joinToString("  ·  ").ifBlank { url }
-                }
-                Text(
-                    "$line   ·   Layout: ${layout.label}",
-                    fontSize = 11.sp, color = Palette.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 2.dp, bottom = 3.dp),
-                )
-                }
-                }
                 Box(Modifier.fillMaxWidth().height(2.dp)) {
                     if (!anyStream && progress in 1..99) ProgressBar(progress / 100f, Palette.Accent, Modifier.height(2.dp))
                 }
@@ -548,6 +482,88 @@ fun WatchScreen(
                                 }
                             }
                         }
+                    }
+                    // ---- toolbar ----
+                    // Hidden while you watch: ▲ shows it, ▼ (or leaving it for a dialog) hides it again.
+                    // It floats over the picture instead of pushing it down, so the video is never resized while it opens.
+                    // Slides a short way and fades: quick, because it's opened often (fades only with reduced motion).
+                    AnimatedVisibility(
+                        visible = barVisible,
+                        modifier = Modifier.align(Alignment.TopStart),
+                        enter = if (reduceMotion) fadeIn(tween(Motion.TOOLBAR_IN_MS)) else
+                            slideInVertically(tween(Motion.TOOLBAR_IN_MS, easing = Motion.EaseOut)) { -it / 3 } + fadeIn(tween(Motion.TOOLBAR_IN_MS, easing = Motion.EaseOut)),
+                        exit = if (reduceMotion) fadeOut(tween(Motion.TOOLBAR_OUT_MS)) else
+                            slideOutVertically(tween(Motion.TOOLBAR_OUT_MS, easing = Motion.EaseOut)) { -it / 3 } + fadeOut(tween(Motion.TOOLBAR_OUT_MS, easing = Motion.EaseOut)),
+                    ) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(bottomStart = 10.dp, bottomEnd = 10.dp))
+                            .background(Palette.Bg.copy(alpha = 0.94f))
+                            .padding(start = 6.dp, end = 6.dp, top = 6.dp)
+                            .onFocusChanged { f ->
+                            if (f.hasFocus) barHasFocus = true
+                            else if (barHasFocus) { barHasFocus = false; barVisible = false }
+                        },
+                    ) {
+                    // Scrolls sideways if it runs out of room, so no button ever gets squeezed.
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(bottom = 4.dp)
+                            .onPreviewKeyEvent { e ->
+                                if (e.key == Key.DirectionDown && e.type == KeyEventType.KeyDown) {
+                                    barVisible = false
+                                    focusContent(); true
+                                } else false
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        if (anyStream) {
+                            FocusButton("Browser", { stopStream() }, Modifier.focusRequester(toolbarFocus), compact = true)
+                            FocusButton("Channels", { dialog = "channels" }, compact = true)
+                            FocusButton("Games", { dialog = "games" }, compact = true)
+                            FocusButton(if (split) "Single" else "Split", { if (split) closeSplit() else openSplit() }, selected = split, compact = true)
+                            if (cur.queue.size > 1) {
+                                FocusButton("◀ Ch", { step(-1) }, compact = true)
+                                FocusButton("Ch ▶", { step(1) }, compact = true)
+                            }
+                            FocusButton(if (cur.status.state == StreamStatus.State.PAUSED) "Play" else "Pause", { cur.view.togglePause() }, compact = true)
+                            FocusButton("Retry", { cur.view.retry() }, compact = true)
+                            FocusButton("Search", { dialog = "open" }, compact = true)
+                            FocusButton("Saved", { dialog = "saved" }, compact = true)
+                            if (ch != null) FocusButton("Save", { onSave(SavedSite(ch.name, M3u.PLAY_PREFIX + M3u.link(ch))) }, compact = true)
+                        } else {
+                            FocusButton("Back", { if (!browser.goBack()) onExit() }, Modifier.focusRequester(toolbarFocus), compact = true)
+                            FocusButton("Search", { dialog = "open" }, compact = true)
+                            FocusButton("Channels", { dialog = "channels" }, compact = true)
+                            FocusButton("Games", { dialog = "games" }, compact = true)
+                            FocusButton("Saved", { dialog = "saved" }, compact = true)
+                            FocusButton("Save", { onSave(SavedSite(title?.takeIf { it.isNotBlank() } ?: url, url)) }, compact = true)
+                            FocusButton("Reload", { browser.reload() }, compact = true)
+                            FocusButton(if (pointer) "Pointer" else "Scroll", { pointer = !pointer }, selected = true, compact = true)
+                            FocusButton(if (desktop) "Desktop" else "Mobile", { onDesktop(!desktop) }, compact = true)
+                        }
+                        FocusButton("Auto-switch: ${autoSwitch.label}", { onAutoSwitch(autoSwitch.next()) }, selected = autoSwitch != AutoSwitch.OFF, compact = true)
+                        FocusButton("Layout", { onLayout(layout.next()) }, compact = true)
+                        FocusButton("Exit", onExit, accent = Palette.Live, compact = true)
+                    }
+                    val hint = if (split) "◀ ▶ switch side (sound follows) · ▼ channels" else "OK pause · ◀ ▶ skip 10 s · ▼ channels"
+                    val line = busy ?: if (ch != null) {
+                        "▶ ${ch.name}" + (ch.group?.let { "  ·  $it" } ?: "") + "  ·  $hint"
+                    } else if (anyStream) {
+                        "Empty side: press ▼ for channels, or Games"
+                    } else {
+                        listOfNotNull(title?.takeIf { it.isNotBlank() }, url.takeIf { it.startsWith("http") }).joinToString("  ·  ").ifBlank { url }
+                    }
+                    Text(
+                        "$line   ·   Layout: ${layout.label}",
+                        fontSize = 11.sp, color = Palette.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 2.dp, bottom = 3.dp),
+                    )
+                    }
                     }
                     prompt?.let { pr ->
                         SwitchOffer(pr, Modifier.align(Alignment.TopCenter), grabFocus = !anyStream, onWatch = { prompt = null; watchFeed(pr.feed) }, onIgnore = { prompt = null; focusContent() })
@@ -839,7 +855,7 @@ private fun MiniCard(card: Card) {
                 val color = when (st.status) {
                     LegStatus.WON, LegStatus.LIVE_WINNING -> Palette.Win
                     LegStatus.LOST -> Palette.Live
-                    LegStatus.LIVE_LOSING -> Palette.Warn
+                    LegStatus.LIVE_LOSING -> Palette.Chase
                     else -> Palette.Muted
                 }
                 Text(st.label, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)

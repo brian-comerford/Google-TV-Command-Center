@@ -16,6 +16,9 @@
 
 ## Designs
 - The app uses **Design 1** (charcoal, yellow, orange, green for passing bets). See `docs/designs/`.
+  - Design 1 refinements (from pbakaus/impeccable and emilkowalski/skills): bets still chasing a line are light grey
+    (`Palette.Chase`), so yellow means focus and main buttons; motion lives in `ui/Motion.kt` (strong ease-out,
+    under 300 ms, honors "Remove animations"); prop-row and clock-pill wording is in `core/.../Display.kt` (tested).
 - **"Design 2"** (purple / pink-purple glow) is saved for later in `docs/designs/design-2/` (screens,
   board source, colors in `docs/designs/README.md`). If the user asks to switch to design 2, restyle the
   TV app (`app/.../ui/Components.kt` Palette and components) and the phone site (`web/style.css`) to it.
